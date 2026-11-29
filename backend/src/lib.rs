@@ -272,6 +272,29 @@ mod tests {
         assert_eq!(imp.items[1].episodes.len(), 2);
         assert_eq!(imp.items[1].episodes[1].stream_url, "https://example.com/embed/ep2");
 
+        // Single-detail { movie, episodes } format + in-place upgrade of fallback stream
+        let detail_feed = CustomFeedRequest {
+            url: String::new(),
+            raw_json: r#"{"movie":{"name":"Phim Chi Tiết Đơn","year":"2026"},"episodes":[{"server_data":[{"name":"Full","link_m3u8":"https://example.com/full.m3u8"}]}]}"#.to_string(),
+            default_kind: Some(MediaKind::Movie),
+        };
+        let imp_single = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/import/json")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&detail_feed).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(imp_single.status(), StatusCode::CREATED);
+        let single_res: BatchImportResponse = json_body(imp_single).await;
+        assert_eq!(single_res.imported_count, 1);
+        assert_eq!(single_res.items[0].stream_url, "https://example.com/full.m3u8");
+
         // Delete custom source bookmark
         let del_src = app
             .oneshot(

@@ -504,6 +504,12 @@ pub fn render_detail(
         format!(r#"src="{}""#, esc(active_stream))
     };
 
+    let stream_note = if m.custom_added && active_stream == "/static/media/sintel-trailer.mp4" {
+        r#"<p style="font-size: 13px; color: var(--color-accent-2); margin: 12px 0 0;">Lưu ý luồng phát: Đang phát clip mẫu 52s do JSON khi nhập chưa có trường video thật (link_m3u8, mp4, link_embed hoặc episodes). Bạn có thể nhập lại JSON chi tiết ở Quản lý rạp để cập nhật.</p>"#.to_string()
+    } else {
+        String::new()
+    };
+
     let episodes_panel = if m.episodes.is_empty() {
         String::new()
     } else {
@@ -631,6 +637,7 @@ pub fn render_detail(
         <h2 class="panel-heading">Nội dung và thông tin</h2>
         <p style="font-size: 16px; line-height: 1.65; color: var(--color-ink); margin: 0 0 12px;">{tagline}</p>
         <p style="font-size: 15px; line-height: 1.65; color: var(--color-ink-2); margin: 0;">{overview}</p>
+        {stream_note}
         <div class="spec-grid">
           <div class="ledger-cell">
             <span class="ledger-label">Đạo diễn</span>

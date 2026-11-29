@@ -530,8 +530,8 @@ impl AppState {
         let parsed: serde_json::Value = serde_json::from_str(&raw_text)
             .map_err(|e| format!("Dữ liệu không phải JSON hợp lệ: {e}"))?;
 
-        let array_items = extract_json_items(&parsed).ok_or_else(|| {
-            "Không tìm thấy mảng phim trong JSON (hỗ trợ mảng gốc hoặc khóa items/data/list/results).".to_string()
+        let array_items = extract_json_items_owned(&parsed).ok_or_else(|| {
+            "Không tìm thấy dữ liệu phim trong JSON (hỗ trợ mảng gốc, đối tượng movie+episodes, hoặc items/data/list/results).".to_string()
         })?;
 
         let default_kind = payload.default_kind.unwrap_or(MediaKind::Movie);
@@ -545,12 +545,22 @@ impl AppState {
                     skipped_count += 1;
                     continue;
                 };
-                if db
+                if let Some(existing) = db
                     .movies
-                    .iter()
-                    .any(|m| m.title.eq_ignore_ascii_case(&movie.title) && m.year == movie.year)
+                    .iter_mut()
+                    .find(|m| m.title.eq_ignore_ascii_case(&movie.title) && m.year == movie.year)
                 {
-                    skipped_count += 1;
+                    if existing.custom_added
+                        && existing.stream_url == DEFAULT_STREAM_URL
+                        && (movie.stream_url != DEFAULT_STREAM_URL || movie.episodes.len() > existing.episodes.len())
+                    {
+                        existing.stream_url = movie.stream_url.clone();
+                        existing.episodes = movie.episodes.clone();
+                        existing.kind = movie.kind.clone();
+                        imported.push(existing.clone());
+                    } else {
+                        skipped_count += 1;
+                    }
                     continue;
                 }
                 db.movies.insert(0, movie.clone());
@@ -634,24 +644,49 @@ pub fn slugify(input: &str) -> String {
     }
 }
 
-fn extract_json_items(val: &serde_json::Value) -> Option<&Vec<serde_json::Value>> {
+fn extract_json_items_owned(val: &serde_json::Value) -> Option<Vec<serde_json::Value>> {
     if let Some(arr) = val.as_array() {
-        return Some(arr);
+        return Some(arr.clone());
     }
     let obj = val.as_object()?;
     for key in ["items", "list", "results", "movies", "vod", "data"] {
         if let Some(child) = obj.get(key) {
             if let Some(arr) = child.as_array() {
-                return Some(arr);
+                return Some(arr.clone());
             }
             if let Some(nested) = child.as_object() {
                 for subkey in ["items", "list", "results", "movies"] {
                     if let Some(arr) = nested.get(subkey).and_then(|v| v.as_array()) {
-                        return Some(arr);
+                        return Some(arr.clone());
                     }
+                }
+                if let Some(single) = merge_movie_and_episodes(nested, obj) {
+                    return Some(vec![single]);
                 }
             }
         }
+    }
+    if let Some(single) = merge_movie_and_episodes(obj, obj) {
+        return Some(vec![single]);
+    }
+    None
+}
+
+fn merge_movie_and_episodes(
+    container: &serde_json::Map<String, serde_json::Value>,
+    root: &serde_json::Map<String, serde_json::Value>,
+) -> Option<serde_json::Value> {
+    if let Some(movie_obj) = container.get("movie").and_then(|v| v.as_object()) {
+        let mut merged = movie_obj.clone();
+        if !merged.contains_key("episodes") {
+            if let Some(eps) = container.get("episodes").or_else(|| root.get("episodes")) {
+                merged.insert("episodes".to_string(), eps.clone());
+            }
+        }
+        return Some(serde_json::Value::Object(merged));
+    }
+    if pick_str(container, &["title", "name", "vod_name"]).is_some() {
+        return Some(serde_json::Value::Object(container.clone()));
     }
     None
 }
@@ -845,12 +880,23 @@ fn json_value_to_movie(val: &serde_json::Value, default_kind: &MediaKind) -> Opt
         obj,
         &[
             "stream_url",
+            "video_url",
+            "video",
+            "hls",
+            "hls_url",
+            "playlist",
             "link_m3u8",
             "m3u8",
             "mp4",
-            "video_url",
+            "mp4_url",
+            "source",
+            "src",
+            "file",
             "link_embed",
             "embed_url",
+            "embed",
+            "iframe",
+            "player_url",
             "vod_play_url",
             "url",
         ],
