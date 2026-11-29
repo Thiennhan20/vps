@@ -1,6 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+[ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
+export PATH="$HOME/.cargo/bin:/usr/local/cargo/bin:$PATH"
+
+if ! command -v cargo >/dev/null 2>&1; then
+  echo "[setup] Installing Rust toolchain..."
+  curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --profile minimal
+  [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
+  export PATH="$HOME/.cargo/bin:$PATH"
+fi
+
 echo "[setup] Fetching Rust crates..."
 cargo fetch
 
@@ -33,3 +43,4 @@ install_cloudflared() {
 
 install_cloudflared
 echo "[setup] Nocturne Cinema Codespaces environment ready."
+

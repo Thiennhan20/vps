@@ -45,6 +45,29 @@ ensure_cloudflared() {
   return 1
 }
 
+ensure_rust() {
+  [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
+  export PATH="$HOME/.cargo/bin:/usr/local/cargo/bin:$PATH"
+
+  if ! command -v cc >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
+    echo "[nocturne] Installing build-essential (C toolchain for Rust crates)..."
+    if [ "$(id -u)" -eq 0 ]; then
+      apt-get update -qq && apt-get install -y -qq build-essential
+    elif command -v sudo >/dev/null 2>&1; then
+      sudo apt-get update -qq && sudo apt-get install -y -qq build-essential
+    fi
+  fi
+
+  if ! command -v cargo >/dev/null 2>&1; then
+    echo "[nocturne] Installing Rust toolchain via rustup (stable minimal)..."
+    curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --profile minimal
+    [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
+    export PATH="$HOME/.cargo/bin:$PATH"
+  fi
+}
+
+ensure_rust
+
 echo "[nocturne] Compiling workspace..."
 cargo build --workspace
 
