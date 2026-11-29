@@ -693,6 +693,94 @@ fn clean_stream_url(raw: Option<String>) -> String {
     normalize_http_url(Some(candidate), DEFAULT_STREAM_URL)
 }
 
+fn extract_nested_episodes(
+    obj: &serde_json::Map<String, serde_json::Value>,
+    fallback_synopsis: &str,
+) -> Vec<cinema_shared::Episode> {
+    let mut eps = Vec::new();
+    let Some(arr) = obj.get("episodes").and_then(|v| v.as_array()) else {
+        return eps;
+    };
+
+    for item in arr {
+        if let Some(ep_obj) = item.as_object() {
+            // Shape 1: Ophim/KKPhim style: episodes: [{ server_name, server_data: [{ name, link_m3u8, link_embed }] }]
+            if let Some(sdata) = ep_obj.get("server_data").and_then(|v| v.as_array()) {
+                for sd in sdata {
+                    if let Some(sd_obj) = sd.as_object() {
+                        let raw_link = pick_str(
+                            sd_obj,
+                            &[
+                                "link_m3u8",
+                                "m3u8",
+                                "mp4",
+                                "stream_url",
+                                "video_url",
+                                "link_embed",
+                                "embed_url",
+                                "url",
+                            ],
+                        );
+                        if let Some(link) = raw_link {
+                            let num = (eps.len() + 1) as u32;
+                            let ep_name = pick_str(sd_obj, &["name", "title"])
+                                .unwrap_or_else(|| format!("Tập {num}"));
+                            eps.push(cinema_shared::Episode {
+                                number: num,
+                                title: ep_name,
+                                duration_min: 45,
+                                stream_url: clean_stream_url(Some(link)),
+                                synopsis: fallback_synopsis.to_string(),
+                            });
+                        }
+                    }
+                }
+                if !eps.is_empty() {
+                    break;
+                }
+            }
+
+            // Shape 2: Direct episode objects: episodes: [{ title, stream_url/link_m3u8/link_embed }]
+            if let Some(link) = pick_str(
+                ep_obj,
+                &[
+                    "stream_url",
+                    "link_m3u8",
+                    "m3u8",
+                    "mp4",
+                    "video_url",
+                    "link_embed",
+                    "embed_url",
+                    "url",
+                ],
+            ) {
+                let num = ep_obj
+                    .get("number")
+                    .and_then(|v| v.as_u64())
+                    .map(|n| n as u32)
+                    .unwrap_or((eps.len() + 1) as u32);
+                let ep_name =
+                    pick_str(ep_obj, &["title", "name"]).unwrap_or_else(|| format!("Tập {num}"));
+                let syn = pick_str(ep_obj, &["synopsis", "description"])
+                    .unwrap_or_else(|| fallback_synopsis.to_string());
+                eps.push(cinema_shared::Episode {
+                    number: num,
+                    title: ep_name,
+                    duration_min: ep_obj
+                        .get("duration_min")
+                        .and_then(|v| v.as_u64())
+                        .map(|d| d as u32)
+                        .unwrap_or(45),
+                    stream_url: clean_stream_url(Some(link)),
+                    synopsis: syn,
+                });
+            }
+        }
+    }
+
+    eps
+}
+
 fn json_value_to_movie(val: &serde_json::Value, default_kind: &MediaKind) -> Option<Movie> {
     let obj = val.as_object()?;
     let title = pick_str(obj, &["title", "name", "vod_name"])?;
@@ -716,7 +804,7 @@ fn json_value_to_movie(val: &serde_json::Value, default_kind: &MediaKind) -> Opt
         .unwrap_or(2026)
         .clamp(1900, 2100);
 
-    let kind = match pick_str(obj, &["kind", "type"])
+    let mut kind = match pick_str(obj, &["kind", "type"])
         .unwrap_or_default()
         .to_lowercase()
         .as_str()
@@ -751,15 +839,40 @@ fn json_value_to_movie(val: &serde_json::Value, default_kind: &MediaKind) -> Opt
         pick_str(obj, &["backdrop_url", "backdrop", "thumb_url", "poster_url"]),
         DEFAULT_BACKDROP_PATH,
     );
-    let stream_url = clean_stream_url(pick_str(
+
+    let nested_episodes = extract_nested_episodes(obj, &overview);
+    let top_stream = pick_str(
         obj,
-        &["stream_url", "link_m3u8", "m3u8", "mp4", "video_url", "url", "vod_play_url"],
-    ));
+        &[
+            "stream_url",
+            "link_m3u8",
+            "m3u8",
+            "mp4",
+            "video_url",
+            "link_embed",
+            "embed_url",
+            "vod_play_url",
+            "url",
+        ],
+    );
+    let stream_url = if let Some(s) = top_stream {
+        clean_stream_url(Some(s))
+    } else if let Some(first_ep) = nested_episodes.first() {
+        first_ep.stream_url.clone()
+    } else {
+        DEFAULT_STREAM_URL.to_string()
+    };
+
+    if nested_episodes.len() > 1 {
+        kind = MediaKind::Series;
+    }
 
     let short_id = Uuid::new_v4().to_string();
     let id = format!("{}-{}", slugify(&title), &short_id[..6]);
 
-    let episodes = if kind == MediaKind::Series {
+    let episodes = if !nested_episodes.is_empty() {
+        nested_episodes
+    } else if kind == MediaKind::Series {
         vec![cinema_shared::Episode {
             number: 1,
             title: format!("Tập 1: {}", title),

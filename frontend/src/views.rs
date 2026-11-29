@@ -134,7 +134,7 @@ fn render_movie_card(m: &Movie, in_watchlist: bool) -> String {
     format!(
         r#"<article class="film-card">
   <a class="film-frame" href="/title/{id}" data-slot="poster-{id}">
-    <img src="{poster}" alt="{title}" loading="lazy" />
+    <img src="{poster}" alt="{title}" loading="lazy" referrerpolicy="no-referrer" />
   </a>
   <div class="film-meta-row">
     <span class="film-kind">{kind}</span>
@@ -498,6 +498,12 @@ pub fn render_detail(
         String::new()
     };
 
+    let video_src_attr = if active_stream.contains(".m3u8") {
+        String::new()
+    } else {
+        format!(r#"src="{}""#, esc(active_stream))
+    };
+
     let episodes_panel = if m.episodes.is_empty() {
         String::new()
     } else {
@@ -582,7 +588,8 @@ pub fn render_detail(
   <div class="player-stage" id="player">
     <div class="video-wrap">
       <video id="cinema-video"
-        src="{active_stream}"
+        {video_src_attr}
+        data-stream-url="{active_stream}"
         poster="{backdrop}"
         controls
         playsinline
@@ -592,6 +599,7 @@ pub fn render_detail(
         data-sub-mode="{sub_mode}"
         data-resume-sec="{resume_sec}">
       </video>
+      <iframe id="cinema-embed" class="cinema-embed" title="Trình phát nhúng" hidden allow="autoplay; fullscreen; picture-in-picture" referrerpolicy="no-referrer" allowfullscreen></iframe>
     </div>
     <div class="player-toolbar">
       <div class="toolbar-group">
@@ -609,6 +617,7 @@ pub fn render_detail(
           <option value="1.5">1.5x</option>
         </select>
         <button type="button" class="btn btn--subtle" id="theater-dim-btn" aria-pressed="false">Đèn rạp</button>
+        <button type="button" class="btn btn--subtle" id="embed-toggle-btn" aria-pressed="false">Chế độ nhúng</button>
         {open_external_btn}
         <button type="button" class="btn btn--subtle" id="fullscreen-btn">Toàn màn hình</button>
       </div>

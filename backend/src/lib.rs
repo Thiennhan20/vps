@@ -246,10 +246,10 @@ mod tests {
         assert_eq!(add_resp.status(), StatusCode::CREATED);
         let saved: CustomSourceLink = json_body(add_resp).await;
 
-        // Batch JSON import (pasted raw JSON)
+        // Batch JSON import (pasted raw JSON with nested server_data episodes)
         let feed = CustomFeedRequest {
             url: String::new(),
-            raw_json: r#"{"items":[{"name":"Phim Thử Nghiệm 1","origin_name":"Demo One","year":"2026","description":"Mô tả mẫu","link_m3u8":"https://example.com/stream.m3u8"}]}"#.to_string(),
+            raw_json: r#"{"items":[{"name":"Phim Thử Nghiệm 1","origin_name":"Demo One","year":"2026","description":"Mô tả mẫu","link_m3u8":"https://example.com/stream.m3u8"},{"name":"Loạt Phim Nested","year":"2025","episodes":[{"server_name":"HD","server_data":[{"name":"Tập 1","link_m3u8":"https://example.com/ep1.m3u8"},{"name":"Tập 2","link_embed":"https://example.com/embed/ep2"}]}]}]}"#.to_string(),
             default_kind: Some(MediaKind::Movie),
         };
         let imp_resp = app
@@ -266,9 +266,11 @@ mod tests {
             .unwrap();
         assert_eq!(imp_resp.status(), StatusCode::CREATED);
         let imp: BatchImportResponse = json_body(imp_resp).await;
-        assert_eq!(imp.imported_count, 1);
+        assert_eq!(imp.imported_count, 2);
         assert_eq!(imp.items[0].title, "Phim Thử Nghiệm 1");
         assert_eq!(imp.items[0].stream_url, "https://example.com/stream.m3u8");
+        assert_eq!(imp.items[1].episodes.len(), 2);
+        assert_eq!(imp.items[1].episodes[1].stream_url, "https://example.com/embed/ep2");
 
         // Delete custom source bookmark
         let del_src = app

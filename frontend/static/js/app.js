@@ -361,7 +361,7 @@
           const unit = m.kind === "series" ? `${m.episodes.length} tập` : `${m.runtime_min} phút`;
           return `<article class="film-card">
             <a class="film-frame" href="/title/${esc(m.id)}" data-slot="poster-${esc(m.id)}">
-              <img src="${esc(m.poster_url)}" alt="${esc(m.title)}" loading="lazy" />
+              <img src="${esc(m.poster_url)}" alt="${esc(m.title)}" loading="lazy" referrerpolicy="no-referrer" />
             </a>
             <div class="film-meta-row">
               <span class="film-kind">${esc(kindLabel)}</span>
@@ -454,13 +454,46 @@
     const epBtns = document.querySelectorAll("[data-episode-btn]");
     const speedSel = document.getElementById("speed-select");
     const theaterDimBtn = document.getElementById("theater-dim-btn");
+    const embedToggleBtn = document.getElementById("embed-toggle-btn");
     const fullscreenBtn = document.getElementById("fullscreen-btn");
     const resumeBtn = document.getElementById("resume-btn");
     const extLink = document.getElementById("external-stream-link");
+    const embedFrame = document.getElementById("cinema-embed");
 
+    let currentStreamUrl = video.dataset.streamUrl || video.getAttribute("src") || "";
+    let embedMode = false;
     let activeHls = null;
+
+    const isDirectVideoUrl = (url) =>
+      /\.(mp4|m3u8|webm|ogg|mov)(\?|$)/i.test(url) || url.startsWith("/static/media/");
+
+    const applyEmbedMode = (useEmbed) => {
+      embedMode = useEmbed;
+      if (embedToggleBtn) {
+        embedToggleBtn.setAttribute("aria-pressed", useEmbed ? "true" : "false");
+        embedToggleBtn.classList.toggle("btn--saved", useEmbed);
+      }
+      if (!embedFrame) return;
+      if (useEmbed) {
+        video.pause();
+        video.hidden = true;
+        embedFrame.hidden = false;
+        if (currentStreamUrl && embedFrame.src !== currentStreamUrl) {
+          embedFrame.src = currentStreamUrl;
+        }
+        if (statusEl) {
+          statusEl.textContent = "Đang dùng trình phát nhúng (hoặc bấm Mở link gốc nếu nguồn chặn iframe).";
+        }
+      } else {
+        embedFrame.hidden = true;
+        embedFrame.removeAttribute("src");
+        video.hidden = false;
+      }
+    };
+
     const setVideoStream = (streamUrl) => {
       if (!streamUrl) return;
+      currentStreamUrl = streamUrl;
       if (activeHls) {
         activeHls.destroy();
         activeHls = null;
@@ -468,11 +501,26 @@
       if (extLink) {
         extLink.href = streamUrl;
       }
+
+      if (!isDirectVideoUrl(streamUrl) && embedFrame) {
+        applyEmbedMode(true);
+        return;
+      }
+
+      applyEmbedMode(false);
       const isHls = /\.m3u8(\?|$)/i.test(streamUrl);
       if (isHls && !video.canPlayType("application/vnd.apple.mpegurl")) {
+        video.removeAttribute("src");
+        video.load();
         const mountHls = () => {
           if (window.Hls && window.Hls.isSupported()) {
             activeHls = new window.Hls();
+            activeHls.on(window.Hls.Events.ERROR, (_ev, data) => {
+              if (data?.fatal && statusEl) {
+                statusEl.textContent =
+                  "Nguồn .m3u8 bị chặn CORS hoặc lỗi tải: hãy thử Chế độ nhúng hoặc Mở link gốc.";
+              }
+            });
             activeHls.loadSource(streamUrl);
             activeHls.attachMedia(video);
           } else {
@@ -485,12 +533,28 @@
           const s = document.createElement("script");
           s.src = "https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js";
           s.onload = mountHls;
+          s.onerror = () => {
+            if (statusEl) statusEl.textContent = "Không tải được thư viện hls.js.";
+          };
           document.head.appendChild(s);
         }
       } else {
         video.src = streamUrl;
       }
     };
+
+    video.addEventListener("error", () => {
+      if (statusEl && !embedMode) {
+        statusEl.textContent =
+          "Trình phát không mở trực tiếp được luồng này: thử bấm Chế độ nhúng hoặc Mở link gốc.";
+      }
+    });
+
+    if (embedToggleBtn) {
+      embedToggleBtn.addEventListener("click", () => {
+        applyEmbedMode(!embedMode);
+      });
+    }
 
     const buildSubUrl = () => {
       const params = new URLSearchParams({ mode: subMode === "off" ? "both" : subMode });
@@ -547,8 +611,11 @@
     };
 
     syncSubtitleTrack();
-    if (/\.m3u8(\?|$)/i.test(video.getAttribute("src") || "")) {
-      setVideoStream(video.getAttribute("src"));
+    if (
+      currentStreamUrl &&
+      (/\.m3u8(\?|$)/i.test(currentStreamUrl) || !isDirectVideoUrl(currentStreamUrl))
+    ) {
+      setVideoStream(currentStreamUrl);
     }
 
     if (resumeBtn && initialResume > 3) {
