@@ -9,14 +9,14 @@
     },
     "3031": {
       "label": "Backend (Rust REST API)",
-      "onAutoForward": "notify"
+      "onAutoForward": "silent"
     }
   },
-  "postCreateCommand": "cargo fetch",
+  "postCreateCommand": "bash .devcontainer/setup.sh",
+  "postAttachCommand": "if [ -n \"$CODESPACE_NAME\" ] && command -v gh >/dev/null 2>&1; then gh codespace ports visibility 3030:public -c \"$CODESPACE_NAME\" >/dev/null 2>&1 || true; fi",
   "customizations": {
     "vscode": {
       "extensions": ["rust-lang.rust-analyzer", "tamasfe.even-better-toml"]
     }
   }
 }
-

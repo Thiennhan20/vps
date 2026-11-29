@@ -19,18 +19,29 @@
   - Thêm phim mới thủ công hoặc xóa phim khỏi kho (`data/cinema_db.json`).
   - Tìm kiếm & nhập phim chỉ với 1 bấm: tự động nối trực tiếp **TMDB API** nếu đặt biến môi trường `TMDB_API_KEY`, hoặc dùng **Kho mở rộng tích hợp** khi chưa có key.
 
-## Chạy trên GitHub Codespaces hoặc Linux VPS
+## Chạy ngay trên GitHub Codespaces (Public URL + Cloudflare Quick Tunnel)
 
-Cấu hình `.devcontainer/devcontainer.json` đã khai báo sẵn ảnh Rust Bookworm cùng tự động mở cổng **3030** và **3031**. Trong terminal Codespaces, chỉ cần chạy:
+Cấu hình [.devcontainer/devcontainer.json](.devcontainer/devcontainer.json) và [start.sh](start.sh) tự động làm hết các bước để đưa cổng `3030` ra Internet mà không cần mở VPS ngoài hay IPv4 tĩnh:
 
 ```bash
-chmod +x start.sh
+git pull origin main
 ./start.sh
 ```
 
-Mở cổng **3030** được forward trên tab **Cổng (Ports)** để xem giao diện đầy đủ (Frontend trên `3030` tự proxy mọi API tới Backend `3031`, không lo vấn đề port `3031` bị Private).
+Khi chạy `./start.sh`, hệ thống tự động:
+1. Build workspace (`target/debug/cinema_backend` trên `:3031` và `target/debug/cinema_frontend` trên `:3030`).
+2. Cố gắng bật chế độ **Public** cho cổng `3030` của Codespaces (`gh codespace ports visibility 3030:public`).
+3. Tự mở **Cloudflare Quick Tunnel** (`https://xxxx.trycloudflare.com` trỏ vào `:3030`) và in ra terminal cùng lúc cả link `*.trycloudflare.com` lẫn link `https://<codespace>-3030.app.github.dev`.
 
-## Chạy thủ công từng tiến trình
+### Tùy chọn nâng cao qua biến môi trường
+
+- `DISABLE_TUNNEL=1 ./start.sh`: Chỉ chạy trên cổng Codespaces / localhost, không mở Quick Tunnel.
+- `CF_TUNNEL_TOKEN=<token> ./start.sh`: Dùng tên miền riêng đã trỏ Nameserver về Cloudflare Tunnel thay cho link ngẫu nhiên `trycloudflare.com`.
+- `TMDB_API_KEY=<key> ./start.sh`: Bật tìm kiếm và nhập phim trực tiếp từ TMDB API.
+
+> **Lưu ý về DuckDNS (`*.duckdns.org`)**: DuckDNS chỉ hỗ trợ bản ghi `A`/`AAAA` (địa chỉ IP), không hỗ trợ `CNAME` sang `.trycloudflare.com` hay `.app.github.dev`, và GitHub Codespaces không cấp IPv4 mở cổng inbound 80/443 trực tiếp — vì vậy hãy mở bằng link `https://*.trycloudflare.com` hoặc `https://<codespace>-3030.app.github.dev` do `./start.sh` tạo ra (hoặc dùng 1 tên miền trỏ Cloudflare cùng `CF_TUNNEL_TOKEN`).
+
+## Chạy thủ công / trên Windows
 
 ```bash
 # Terminal 1 — Backend API (port 3031)
@@ -40,7 +51,7 @@ cargo run -p cinema_backend
 cargo run -p cinema_frontend
 ```
 
-Hoặc trên Windows PowerShell:
+Trên Windows PowerShell:
 
 ```powershell
 ./start.ps1

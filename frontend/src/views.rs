@@ -574,7 +574,6 @@ pub fn render_detail(
         controls
         playsinline
         preload="metadata"
-        crossorigin="anonymous"
         data-movie-id="{id}"
         data-ep="{ep_attr}"
         data-sub-mode="{sub_mode}"
