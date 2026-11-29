@@ -12,7 +12,8 @@ mod tests {
     use cinema_shared::{
         BatchImportResponse, CatalogResponse, CreateMoviePayload, CreateReviewPayload,
         CreateSourceLinkPayload, CustomFeedRequest, CustomSourceLink, HealthResponse, MediaKind,
-        Movie, MovieDetailResponse, SaveHistoryPayload, TmdbSearchResponse, WatchHistoryEntry,
+        Movie, MovieDetailResponse, SaveHistoryPayload, TmdbSearchResponse, UpdateStreamPayload,
+        WatchHistoryEntry,
     };
     use http_body_util::BodyExt;
     use serde_json::Value;
@@ -294,6 +295,51 @@ mod tests {
         let single_res: BatchImportResponse = json_body(imp_single).await;
         assert_eq!(single_res.imported_count, 1);
         assert_eq!(single_res.items[0].stream_url, "https://example.com/full.m3u8");
+
+        // JSON entry without stream URL stays empty (never injects placeholder trailer)
+        let missing_feed = CustomFeedRequest {
+            url: String::new(),
+            raw_json: r#"{"items":[{"name":"Phim Thiếu URL","year":"2026"}]}"#.to_string(),
+            default_kind: Some(MediaKind::Movie),
+        };
+        let missing_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/import/json")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&missing_feed).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let missing_res: BatchImportResponse = json_body(missing_resp).await;
+        assert_eq!(missing_res.imported_count, 1);
+        assert!(missing_res.items[0].stream_url.is_empty());
+
+        // Manual stream update endpoint sets real URL
+        let upd_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/movies/{}/stream", missing_res.items[0].id))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(&UpdateStreamPayload {
+                            stream_url: "https://example.com/manual.mp4".to_string(),
+                            episode_number: None,
+                        })
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(upd_resp.status(), StatusCode::OK);
+        let upd_movie: Movie = json_body(upd_resp).await;
+        assert_eq!(upd_movie.stream_url, "https://example.com/manual.mp4");
 
         // Delete custom source bookmark
         let del_src = app

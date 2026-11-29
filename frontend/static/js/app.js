@@ -493,6 +493,8 @@
 
     const setVideoStream = (streamUrl) => {
       if (!streamUrl) return;
+      const emptyBox = document.getElementById("stream-empty-box");
+      if (emptyBox) emptyBox.hidden = true;
       currentStreamUrl = streamUrl;
       if (activeHls) {
         activeHls.destroy();
@@ -553,6 +555,32 @@
     if (embedToggleBtn) {
       embedToggleBtn.addEventListener("click", () => {
         applyEmbedMode(!embedMode);
+      });
+    }
+
+    const updateStreamForm = document.getElementById("update-stream-form");
+    if (updateStreamForm) {
+      updateStreamForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const input = document.getElementById("custom-stream-input");
+        const nextUrl = input ? input.value.trim() : "";
+        if (!nextUrl) return;
+        try {
+          await apiJson(`/api/movies/${encodeURIComponent(movieId)}/stream`, {
+            method: "POST",
+            body: JSON.stringify({
+              stream_url: nextUrl,
+              episode_number: currentEp,
+            }),
+          });
+          setVideoStream(nextUrl);
+          if (isDirectVideoUrl(nextUrl)) {
+            video.play().catch(() => {});
+          }
+          showToast("Đã cập nhật URL phát và lưu vào máy.");
+        } catch (err) {
+          showToast(err.message || "Không thể cập nhật URL phát.", true);
+        }
       });
     }
 

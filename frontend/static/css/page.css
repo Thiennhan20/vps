@@ -744,8 +744,17 @@ textarea:disabled {
   object-fit: cover;
 }
 
+.stream-empty-box {
+  height: 100%;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 0;
+}
+
 .video-wrap video[hidden],
-.cinema-embed[hidden] {
+.cinema-embed[hidden],
+.stream-empty-box[hidden] {
   display: none;
 }
 

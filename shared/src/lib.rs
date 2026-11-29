@@ -214,3 +214,10 @@ pub struct BatchImportResponse {
     pub items: Vec<Movie>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateStreamPayload {
+    pub stream_url: String,
+    #[serde(default)]
+    pub episode_number: Option<u32>,
+}
+

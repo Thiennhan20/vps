@@ -9,7 +9,7 @@ use axum::{
 };
 use cinema_shared::{
     CreateMoviePayload, CreateReviewPayload, CreateSourceLinkPayload, CustomFeedRequest,
-    HealthResponse, MediaKind, SaveHistoryPayload,
+    HealthResponse, MediaKind, SaveHistoryPayload, UpdateStreamPayload,
 };
 use serde::{Deserialize, Serialize};
 use tower_http::cors::CorsLayer;
@@ -63,6 +63,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/movies", get(list_movies).post(create_movie))
         .route("/api/movies/{id}", get(get_movie).delete(delete_movie))
         .route("/api/movies/{id}/reviews", post(create_review))
+        .route("/api/movies/{id}/stream", post(update_movie_stream))
         .route("/api/watchlist", get(get_watchlist))
         .route("/api/watchlist/{id}", post(toggle_watchlist))
         .route("/api/history", get(get_history).post(save_history))
@@ -333,6 +334,24 @@ async fn import_json_feed(
 ) -> impl IntoResponse {
     match state.import_json_feed(payload).await {
         Ok(res) => (StatusCode::CREATED, Json(res)).into_response(),
+        Err(msg) => (StatusCode::BAD_REQUEST, Json(ApiError { error: msg })).into_response(),
+    }
+}
+
+async fn update_movie_stream(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(payload): Json<UpdateStreamPayload>,
+) -> impl IntoResponse {
+    match state.update_movie_stream(&id, payload).await {
+        Ok(Some(movie)) => (StatusCode::OK, Json(movie)).into_response(),
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            Json(ApiError {
+                error: "Không tìm thấy phim để cập nhật URL phát.".to_string(),
+            }),
+        )
+            .into_response(),
         Err(msg) => (StatusCode::BAD_REQUEST, Json(ApiError { error: msg })).into_response(),
     }
 }

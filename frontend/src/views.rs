@@ -498,14 +498,31 @@ pub fn render_detail(
         String::new()
     };
 
-    let video_src_attr = if active_stream.contains(".m3u8") {
+    let video_src_attr = if active_stream.is_empty() || active_stream.contains(".m3u8") {
         String::new()
     } else {
         format!(r#"src="{}""#, esc(active_stream))
     };
 
-    let stream_note = if m.custom_added && active_stream == "/static/media/sintel-trailer.mp4" {
-        r#"<p style="font-size: 13px; color: var(--color-accent-2); margin: 12px 0 0;">Lưu ý luồng phát: Đang phát clip mẫu 52s do JSON khi nhập chưa có trường video thật (link_m3u8, mp4, link_embed hoặc episodes). Bạn có thể nhập lại JSON chi tiết ở Quản lý rạp để cập nhật.</p>"#.to_string()
+    let no_stream = active_stream.is_empty();
+    let video_hidden_attr = if no_stream { " hidden" } else { "" };
+    let empty_box_hidden_attr = if no_stream { "" } else { " hidden" };
+
+    let stream_editor_bar = if m.custom_added || no_stream {
+        format!(
+            r#"<form id="update-stream-form" class="player-toolbar" style="border-top: var(--rule-hair) solid var(--color-rule);">
+  <label class="sr-only" for="custom-stream-input">Cập nhật URL phát</label>
+  <input id="custom-stream-input" class="input-control" style="flex: 1 1 280px;" value="{}" placeholder="Dán link .mp4, .m3u8 hoặc link trang nhúng (https://...)" required />
+  <button type="submit" class="btn btn--subtle">Lưu và phát URL này</button>
+</form>"#,
+            esc(active_stream)
+        )
+    } else {
+        String::new()
+    };
+
+    let stream_note = if m.custom_added && (no_stream || active_stream == "/static/media/sintel-trailer.mp4") {
+        r#"<p style="font-size: 13px; color: var(--color-accent-2); margin: 12px 0 0;">Lưu ý nguồn phát: Bản ghi này chưa có URL phát riêng (dữ liệu lúc nhập mới có tên và ảnh bìa, hoặc là bản ghi cũ đang trỏ về trailer mẫu 52s). Bạn có thể dán link .mp4, .m3u8 hoặc link nhúng trực tiếp ở ô bên dưới trình phát.</p>"#.to_string()
     } else {
         String::new()
     };
@@ -603,9 +620,15 @@ pub fn render_detail(
         data-movie-id="{id}"
         data-ep="{ep_attr}"
         data-sub-mode="{sub_mode}"
-        data-resume-sec="{resume_sec}">
+        data-resume-sec="{resume_sec}"{video_hidden_attr}>
       </video>
       <iframe id="cinema-embed" class="cinema-embed" title="Trình phát nhúng" hidden allow="autoplay; fullscreen; picture-in-picture" referrerpolicy="no-referrer" allowfullscreen></iframe>
+      <div id="stream-empty-box" class="empty-state stream-empty-box"{empty_box_hidden_attr}>
+        <div style="max-width: 52ch;">
+          <strong style="display: block; color: var(--color-ink); margin-bottom: 8px; font-size: 16px;">Phim này chưa có URL phát video</strong>
+          <span>Dữ liệu JSON khi nhập chưa kèm link .mp4, .m3u8 hoặc embed. Hãy dán link video vào ô bên dưới rồi bấm Lưu và phát URL này.</span>
+        </div>
+      </div>
     </div>
     <div class="player-toolbar">
       <div class="toolbar-group">
@@ -629,6 +652,7 @@ pub fn render_detail(
       </div>
       <span class="status-note" id="player-status">Phím tắt: Space phát/dừng, C đổi phụ đề, F toàn màn hình</span>
     </div>
+    {stream_editor_bar}
   </div>
 
   <div class="detail-columns" style="padding-bottom: 52px;">

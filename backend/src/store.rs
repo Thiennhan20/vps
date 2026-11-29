@@ -10,7 +10,8 @@ use chrono::Utc;
 use cinema_shared::{
     BatchImportResponse, CatalogResponse, CreateMoviePayload, CreateReviewPayload,
     CreateSourceLinkPayload, CustomFeedRequest, CustomSourceLink, GenreCount, MediaKind, Movie,
-    MovieDetailResponse, Review, SaveHistoryPayload, StatsResponse, WatchHistoryEntry,
+    MovieDetailResponse, Review, SaveHistoryPayload, StatsResponse, UpdateStreamPayload,
+    WatchHistoryEntry,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
@@ -205,7 +206,10 @@ impl AppState {
 
         let poster_url = non_empty_or(payload.poster_url, DEFAULT_POSTER_PATH);
         let backdrop_url = non_empty_or(payload.backdrop_url, DEFAULT_BACKDROP_PATH);
-        let stream_url = non_empty_or(payload.stream_url, DEFAULT_STREAM_URL);
+        let stream_url = normalize_http_url(
+            Some(payload.stream_url.trim().to_string()).filter(|s| !s.is_empty()),
+            "",
+        );
 
         let genres = if payload.genres.is_empty() {
             vec!["Chính kịch".to_string()]
@@ -411,6 +415,35 @@ impl AppState {
         Ok(Some(updated_movie))
     }
 
+    pub async fn update_movie_stream(
+        &self,
+        movie_id: &str,
+        payload: UpdateStreamPayload,
+    ) -> Result<Option<Movie>, String> {
+        let raw = payload.stream_url.trim().to_string();
+        if !(raw.starts_with("http://") || raw.starts_with("https://") || raw.starts_with('/')) {
+            return Err("Đường dẫn phát phải bắt đầu bằng http://, https:// hoặc /".to_string());
+        }
+
+        let (updated_movie, snapshot) = {
+            let mut db = self.db.write().await;
+            let Some(movie) = db.movies.iter_mut().find(|m| m.id == movie_id) else {
+                return Ok(None);
+            };
+            if let Some(ep_num) = payload.episode_number {
+                if let Some(ep) = movie.episodes.iter_mut().find(|e| e.number == ep_num) {
+                    ep.stream_url = raw.clone();
+                }
+            }
+            if payload.episode_number.is_none() || movie.episodes.is_empty() || payload.episode_number == Some(1) {
+                movie.stream_url = raw;
+            }
+            (movie.clone(), db.clone())
+        };
+        self.persist_snapshot(&snapshot).await;
+        Ok(Some(updated_movie))
+    }
+
     pub async fn get_stats(&self) -> StatsResponse {
         let db = self.db.read().await;
         let movies_count = db.movies.iter().filter(|m| m.kind == MediaKind::Movie).count();
@@ -551,8 +584,9 @@ impl AppState {
                     .find(|m| m.title.eq_ignore_ascii_case(&movie.title) && m.year == movie.year)
                 {
                     if existing.custom_added
-                        && existing.stream_url == DEFAULT_STREAM_URL
-                        && (movie.stream_url != DEFAULT_STREAM_URL || movie.episodes.len() > existing.episodes.len())
+                        && (existing.stream_url.is_empty() || existing.stream_url == DEFAULT_STREAM_URL)
+                        && (!movie.stream_url.is_empty() && movie.stream_url != DEFAULT_STREAM_URL
+                            || movie.episodes.len() > existing.episodes.len())
                     {
                         existing.stream_url = movie.stream_url.clone();
                         existing.episodes = movie.episodes.clone();
@@ -714,7 +748,7 @@ fn normalize_http_url(raw: Option<String>, fallback: &str) -> String {
 
 fn clean_stream_url(raw: Option<String>) -> String {
     let Some(s) = raw else {
-        return DEFAULT_STREAM_URL.to_string();
+        return String::new();
     };
     let candidate = s
         .split('#')
@@ -725,7 +759,7 @@ fn clean_stream_url(raw: Option<String>) -> String {
         .unwrap_or(&s)
         .trim()
         .to_string();
-    normalize_http_url(Some(candidate), DEFAULT_STREAM_URL)
+    normalize_http_url(Some(candidate), "")
 }
 
 fn extract_nested_episodes(
@@ -881,7 +915,12 @@ fn json_value_to_movie(val: &serde_json::Value, default_kind: &MediaKind) -> Opt
         &[
             "stream_url",
             "video_url",
+            "video_src",
+            "media_url",
+            "play_url",
+            "watch_url",
             "video",
+            "stream",
             "hls",
             "hls_url",
             "playlist",
@@ -898,6 +937,7 @@ fn json_value_to_movie(val: &serde_json::Value, default_kind: &MediaKind) -> Opt
             "iframe",
             "player_url",
             "vod_play_url",
+            "link",
             "url",
         ],
     );
@@ -906,7 +946,7 @@ fn json_value_to_movie(val: &serde_json::Value, default_kind: &MediaKind) -> Opt
     } else if let Some(first_ep) = nested_episodes.first() {
         first_ep.stream_url.clone()
     } else {
-        DEFAULT_STREAM_URL.to_string()
+        String::new()
     };
 
     if nested_episodes.len() > 1 {
