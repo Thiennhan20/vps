@@ -1,0 +1,9 @@
+/target/
+**/target/
+/data/
+.hallmark/
+*.log
+.env
+.DS_Store
+Thumbs.db
+

@@ -1,0 +1,22 @@
+{
+  "name": "Nocturne Rust Cinema (3030 / 3031)",
+  "image": "mcr.microsoft.com/devcontainers/rust:1-bookworm",
+  "forwardPorts": [3030, 3031],
+  "portsAttributes": {
+    "3030": {
+      "label": "Frontend (Nocturne Cinema UI)",
+      "onAutoForward": "openBrowser"
+    },
+    "3031": {
+      "label": "Backend (Rust REST API)",
+      "onAutoForward": "notify"
+    }
+  },
+  "postCreateCommand": "cargo fetch",
+  "customizations": {
+    "vscode": {
+      "extensions": ["rust-lang.rust-analyzer", "tamasfe.even-better-toml"]
+    }
+  }
+}
+
