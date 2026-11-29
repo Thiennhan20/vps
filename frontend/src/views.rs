@@ -70,6 +70,7 @@ fn page_layout(
           {ICON_SEARCH}
           <label class="sr-only" for="header-search">Tìm kiếm phim</label>
           <input id="header-search" class="search-input" type="search" value="{}" placeholder="Tìm tên phim..." autocomplete="off" />
+          <kbd class="search-kbd" aria-hidden="true">/</kbd>
         </div>
         <a class="btn btn--primary" href="/studio">Thêm phim</a>
       </div>
@@ -98,6 +99,7 @@ fn page_layout(
     </div>
   </footer>
 
+  <div class="toast-region" id="toast-region" aria-live="polite" aria-atomic="true"></div>
   <script>{SLOTS_JS}</script>
   <script src="/static/js/app.js" defer></script>
 </body>
@@ -344,7 +346,7 @@ pub fn render_home(
     <div class="band-head">
       <div>
         <h2 class="section-title">Thư viện đang chiếu</h2>
-        <p class="section-sub">Lọc theo định dạng, thể loại hoặc mở phòng chiếu để bật phụ đề Việt Anh.</p>
+        <p class="section-sub">Lọc thể loại hoặc mở phim xem phụ đề song ngữ.</p>
       </div>
       <span class="status-note" id="catalog-count">{total} tác phẩm</span>
     </div>
@@ -383,24 +385,24 @@ pub fn render_home(
     <div class="band-head">
       <div>
         <h2 class="section-title">Kiến trúc hai cổng Rust</h2>
-        <p class="section-sub">Tách biệt giao diện SSR tốc độ cao và máy chủ REST API lưu trữ bền vững.</p>
+        <p class="section-sub">Giao diện SSR tách riêng máy chủ REST API.</p>
       </div>
     </div>
     <div class="rows-ledger">
       <div class="row-entry">
-        <span class="row-key">Giao diện và Proxy</span>
-        <span class="row-desc">Axum SSR kết xuất HTML và chuyển tiếp /api sang backend.</span>
+        <span class="row-key">Giao diện Proxy</span>
+        <span class="row-desc">Axum SSR HTML và chuyển tiếp /api.</span>
         <span class="row-port">Cổng 3030</span>
       </div>
       <div class="row-entry">
-        <span class="row-key">Máy chủ dữ liệu và Phụ đề</span>
-        <span class="row-desc">REST API kho phim, xem sau, lịch sử, đánh giá, WebVTT.</span>
+        <span class="row-key">REST API và Phụ đề</span>
+        <span class="row-desc">Kho phim, xem sau, lịch sử, WebVTT.</span>
         <span class="row-port">Cổng {backend_port}</span>
       </div>
       <div class="row-entry">
-        <span class="row-key">Đồng bộ TMDB và JSON</span>
+        <span class="row-key">TMDB và JSON</span>
         <span class="row-desc">{tmdb_status}.</span>
-        <span class="row-port">Lưu đĩa an toàn</span>
+        <span class="row-port">Lưu đĩa</span>
       </div>
     </div>
   </div>
@@ -595,6 +597,7 @@ pub fn render_detail(
           <option value="1.25">1.25x</option>
           <option value="1.5">1.5x</option>
         </select>
+        <button type="button" class="btn btn--subtle" id="theater-dim-btn" aria-pressed="false">Đèn rạp</button>
         <button type="button" class="btn btn--subtle" id="fullscreen-btn">Toàn màn hình</button>
       </div>
       <span class="status-note" id="player-status">Phím tắt: Space phát/dừng, C đổi phụ đề, F toàn màn hình</span>

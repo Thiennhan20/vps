@@ -1,6 +1,13 @@
 (() => {
   "use strict";
 
+  const ICON_CHEVRON =
+    '<svg class="cselect-chevron" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+  const ICON_CHECK =
+    '<svg class="cselect-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+  const ICON_TOAST_OK =
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></svg>';
+
   const esc = (str) =>
     String(str ?? "")
       .replaceAll("&", "&amp;")
@@ -15,6 +22,18 @@
     const s = total % 60;
     return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
   };
+
+  function showToast(message, isError = false) {
+    const region = document.getElementById("toast-region");
+    if (!region || !message) return;
+    const item = document.createElement("div");
+    item.className = isError ? "toast is-error" : "toast";
+    item.innerHTML = `${ICON_TOAST_OK}<span>${esc(message)}</span>`;
+    region.appendChild(item);
+    window.setTimeout(() => {
+      item.remove();
+    }, 2800);
+  }
 
   async function apiJson(url, options = {}) {
     const res = await fetch(url, {
@@ -35,6 +54,157 @@
     return data;
   }
 
+  // Upgrade every native <select> into an accessible custom dark-cellar dropdown
+  function enhanceSelects() {
+    const selects = document.querySelectorAll("select");
+    const instances = [];
+
+    const closeAll = (except = null) => {
+      instances.forEach((inst) => {
+        if (inst !== except) inst.close();
+      });
+    };
+
+    selects.forEach((sel) => {
+      if (sel.dataset.enhanced === "true") return;
+      sel.dataset.enhanced = "true";
+
+      const isBlock = sel.classList.contains("input-control");
+      const wrap = document.createElement("div");
+      wrap.className = isBlock ? "cselect cselect--block" : "cselect";
+
+      const trigger = document.createElement("button");
+      trigger.type = "button";
+      trigger.className = "cselect-trigger";
+      trigger.setAttribute("aria-haspopup", "listbox");
+      trigger.setAttribute("aria-expanded", "false");
+
+      const ariaLabel = sel.getAttribute("aria-label");
+      if (ariaLabel) trigger.setAttribute("aria-label", ariaLabel);
+      if (sel.id) {
+        const label = document.querySelector(`label[for="${sel.id}"]`);
+        if (label) {
+          if (!label.id) label.id = `${sel.id}-lbl`;
+          trigger.setAttribute("aria-labelledby", `${label.id} ${sel.id}-val`);
+        }
+      }
+
+      const labelSpan = document.createElement("span");
+      labelSpan.id = sel.id ? `${sel.id}-val` : "";
+      trigger.appendChild(labelSpan);
+      trigger.insertAdjacentHTML("beforeend", ICON_CHEVRON);
+
+      const menu = document.createElement("div");
+      menu.className = "cselect-menu";
+      menu.setAttribute("role", "listbox");
+      menu.hidden = true;
+
+      const syncFromNative = () => {
+        const opt = sel.options[sel.selectedIndex] || sel.options[0];
+        labelSpan.textContent = opt ? opt.textContent : "";
+        menu.querySelectorAll(".cselect-option").forEach((btn, idx) => {
+          const isSel = idx === sel.selectedIndex;
+          btn.setAttribute("aria-selected", isSel ? "true" : "false");
+        });
+      };
+
+      const buildOptions = () => {
+        menu.innerHTML = "";
+        Array.from(sel.options).forEach((opt, idx) => {
+          const item = document.createElement("button");
+          item.type = "button";
+          item.className = "cselect-option";
+          item.setAttribute("role", "option");
+          item.setAttribute("aria-selected", idx === sel.selectedIndex ? "true" : "false");
+          item.dataset.value = opt.value;
+          item.innerHTML = `<span>${esc(opt.textContent)}</span>${ICON_CHECK}`;
+          item.addEventListener("click", () => {
+            sel.value = opt.value;
+            sel.dispatchEvent(new Event("change", { bubbles: true }));
+            syncFromNative();
+            inst.close();
+            trigger.focus();
+          });
+          menu.appendChild(item);
+        });
+        syncFromNative();
+      };
+
+      const inst = {
+        open() {
+          closeAll(inst);
+          menu.hidden = false;
+          trigger.setAttribute("aria-expanded", "true");
+          const active = menu.querySelector('[aria-selected="true"]') || menu.firstElementChild;
+          active?.focus();
+        },
+        close() {
+          menu.hidden = true;
+          trigger.setAttribute("aria-expanded", "false");
+        },
+        isOpen() {
+          return !menu.hidden;
+        },
+      };
+      instances.push(inst);
+
+      trigger.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (inst.isOpen()) inst.close();
+        else inst.open();
+      });
+
+      trigger.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          inst.open();
+        }
+      });
+
+      menu.addEventListener("keydown", (e) => {
+        const options = Array.from(menu.querySelectorAll(".cselect-option"));
+        const idx = options.indexOf(document.activeElement);
+        if (e.key === "Escape") {
+          e.preventDefault();
+          inst.close();
+          trigger.focus();
+        } else if (e.key === "ArrowDown") {
+          e.preventDefault();
+          options[(idx + 1) % options.length]?.focus();
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          options[(idx - 1 + options.length) % options.length]?.focus();
+        } else if (e.key === "Home") {
+          e.preventDefault();
+          options[0]?.focus();
+        } else if (e.key === "End") {
+          e.preventDefault();
+          options[options.length - 1]?.focus();
+        }
+      });
+
+      sel.parentNode.insertBefore(wrap, sel);
+      sel.className = "sr-only";
+      sel.tabIndex = -1;
+      sel.setAttribute("aria-hidden", "true");
+      wrap.appendChild(sel);
+      wrap.appendChild(trigger);
+      wrap.appendChild(menu);
+
+      sel.addEventListener("change", syncFromNative);
+      if (sel.form) {
+        sel.form.addEventListener("reset", () => {
+          window.setTimeout(syncFromNative, 0);
+        });
+      }
+      buildOptions();
+    });
+
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest(".cselect")) closeAll();
+    });
+  }
+
   function updateWatchlistCountBadge(delta) {
     const badge = document.getElementById("nav-watchlist-count");
     if (!badge) return;
@@ -42,7 +212,22 @@
     badge.textContent = String(Math.max(0, cur + delta));
   }
 
-  // Global delegated handler for watchlist toggles & history removal
+  function initGlobalShortcuts() {
+    const searchInput = document.getElementById("header-search");
+    document.addEventListener("keydown", (e) => {
+      const tag = e.target?.tagName;
+      const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+      if (e.key === "/" && !typing && searchInput) {
+        e.preventDefault();
+        searchInput.focus();
+        searchInput.select();
+      } else if (e.key === "Escape" && document.activeElement === searchInput) {
+        searchInput.blur();
+      }
+    });
+  }
+
+  // Global delegated handler for watchlist toggles, history removal, and two-step delete
   document.addEventListener("click", async (event) => {
     const wlBtn = event.target.closest("[data-watchlist-btn]");
     if (wlBtn) {
@@ -67,17 +252,17 @@
         const res = await apiJson(`/api/watchlist/${encodeURIComponent(movieId)}`, {
           method: "POST",
         });
-        if (res && typeof res.in_watchlist === "boolean" && res.in_watchlist !== nextSaved) {
-          applyState(res.in_watchlist);
-        }
-        if (document.body.dataset.page === "watchlist" && res && !res.in_watchlist) {
+        const actualSaved = res && typeof res.in_watchlist === "boolean" ? res.in_watchlist : nextSaved;
+        if (actualSaved !== nextSaved) applyState(actualSaved);
+        showToast(actualSaved ? "Đã lưu vào danh sách xem sau." : "Đã gỡ khỏi danh sách xem sau.");
+        if (document.body.dataset.page === "watchlist" && !actualSaved) {
           const card = wlBtn.closest(".film-card");
           if (card) card.remove();
         }
       } catch (err) {
         applyState(wasSaved);
         updateWatchlistCountBadge(wasSaved ? 1 : -1);
-        console.error("Watchlist update failed:", err);
+        showToast(err.message || "Không thể cập nhật xem sau.", true);
       }
       return;
     }
@@ -89,8 +274,9 @@
         await apiJson(`/api/history/${encodeURIComponent(movieId)}`, { method: "DELETE" });
         const row = delHistBtn.closest("[data-history-item]");
         if (row) row.remove();
+        showToast("Đã xóa mục khỏi lịch sử xem.");
       } catch (err) {
-        console.error("Remove history failed:", err);
+        showToast(err.message || "Lỗi khi xóa lịch sử.", true);
       }
       return;
     }
@@ -99,23 +285,42 @@
     if (delMovieBtn) {
       const movieId = delMovieBtn.dataset.deleteMovie;
       const title = delMovieBtn.dataset.movieTitle || movieId;
+
+      if (delMovieBtn.dataset.confirming !== "true") {
+        delMovieBtn.dataset.confirming = "true";
+        delMovieBtn.textContent = "Xác nhận xóa?";
+        window.setTimeout(() => {
+          if (delMovieBtn.isConnected && delMovieBtn.dataset.confirming === "true") {
+            delMovieBtn.dataset.confirming = "false";
+            delMovieBtn.textContent = "Xóa";
+          }
+        }, 3500);
+        return;
+      }
+
       delMovieBtn.disabled = true;
+      delMovieBtn.textContent = "Đang gỡ...";
       try {
         await apiJson(`/api/movies/${encodeURIComponent(movieId)}`, { method: "DELETE" });
         const row = delMovieBtn.closest("tr");
         if (row) row.remove();
         const status = document.getElementById("studio-table-msg");
+        const msgText = `Đã gỡ "${title}" khỏi kho phim.`;
         if (status) {
-          status.textContent = `Đã gỡ "${title}" khỏi kho phim.`;
+          status.textContent = msgText;
           status.classList.remove("is-error");
         }
+        showToast(msgText);
       } catch (err) {
         delMovieBtn.disabled = false;
+        delMovieBtn.dataset.confirming = "false";
+        delMovieBtn.textContent = "Xóa";
         const status = document.getElementById("studio-table-msg");
         if (status) {
           status.textContent = err.message;
           status.classList.add("is-error");
         }
+        showToast(err.message, true);
       }
     }
   });
@@ -192,7 +397,7 @@
         if (showAllWrap) showAllWrap.hidden = true;
         renderCards(data);
       } catch (err) {
-        console.error("Catalog filter failed:", err);
+        showToast(err.message || "Không thể lọc thư viện phim.", true);
       }
     };
 
@@ -234,7 +439,7 @@
     });
   }
 
-  // Screening Room Player, Bilingual Tracks, History Sync & Reviews
+  // Screening Room Player, Bilingual Tracks, Theater Dim, History Sync & Reviews
   function initPlayerPage() {
     const video = document.getElementById("cinema-video");
     if (!video) return;
@@ -248,6 +453,7 @@
     const subBtns = document.querySelectorAll("[data-sub-mode]");
     const epBtns = document.querySelectorAll("[data-episode-btn]");
     const speedSel = document.getElementById("speed-select");
+    const theaterDimBtn = document.getElementById("theater-dim-btn");
     const fullscreenBtn = document.getElementById("fullscreen-btn");
     const resumeBtn = document.getElementById("resume-btn");
 
@@ -312,6 +518,7 @@
         video.currentTime = initialResume;
         video.play().catch(() => {});
         resumeBtn.hidden = true;
+        showToast(`Đã tua tới mốc ${fmtTime(initialResume)}.`);
       });
     }
 
@@ -373,12 +580,21 @@
         const url = new URL(window.location.href);
         url.searchParams.set("ep", String(nextEp));
         window.history.replaceState({}, "", url.toString());
+        if (nextTitle) showToast(`Đang phát ${nextTitle}`);
       });
     });
 
     if (speedSel) {
       speedSel.addEventListener("change", () => {
         video.playbackRate = parseFloat(speedSel.value) || 1;
+      });
+    }
+
+    if (theaterDimBtn) {
+      theaterDimBtn.addEventListener("click", () => {
+        const dimmed = document.body.classList.toggle("is-theater-dim");
+        theaterDimBtn.setAttribute("aria-pressed", dimmed ? "true" : "false");
+        theaterDimBtn.classList.toggle("btn--saved", dimmed);
       });
     }
 
@@ -413,19 +629,36 @@
       }
     });
 
-    // Review Submission
+    // Review Star Picker with Hover Preview + Submission
     const reviewForm = document.getElementById("review-form");
     const ratingInput = document.getElementById("review-rating");
     const starBtns = document.querySelectorAll("[data-star]");
+    const starRow = document.querySelector(".star-row");
+
+    const paintStars = (chosen, hover = 0) => {
+      starBtns.forEach((s) => {
+        const n = parseInt(s.dataset.star, 10);
+        s.classList.toggle("is-on", n <= chosen);
+        s.classList.toggle("is-hover", hover > 0 && n <= hover);
+      });
+    };
+
     starBtns.forEach((btn) => {
+      btn.addEventListener("mouseenter", () => {
+        paintStars(parseInt(ratingInput?.value || "5", 10), parseInt(btn.dataset.star, 10));
+      });
       btn.addEventListener("click", () => {
         const val = parseInt(btn.dataset.star, 10);
         if (ratingInput) ratingInput.value = String(val);
-        starBtns.forEach((s) =>
-          s.classList.toggle("is-on", parseInt(s.dataset.star, 10) <= val)
-        );
+        paintStars(val, 0);
       });
     });
+
+    if (starRow) {
+      starRow.addEventListener("mouseleave", () => {
+        paintStars(parseInt(ratingInput?.value || "5", 10), 0);
+      });
+    }
 
     if (reviewForm) {
       reviewForm.addEventListener("submit", async (e) => {
@@ -457,15 +690,19 @@
           const scoreEl = document.getElementById("detail-rating");
           if (scoreEl && updated) scoreEl.textContent = `${Number(updated.rating).toFixed(1)} / 10`;
           reviewForm.reset();
+          if (ratingInput) ratingInput.value = "5";
+          paintStars(5, 0);
           if (msg) {
             msg.textContent = "Đã đăng đánh giá mới.";
             msg.classList.remove("is-error");
           }
+          showToast("Đã lưu đánh giá của bạn.");
         } catch (err) {
           if (msg) {
             msg.textContent = err.message;
             msg.classList.add("is-error");
           }
+          showToast(err.message, true);
         }
       });
     }
@@ -523,15 +760,16 @@
         importBtn.disabled = true;
         importBtn.textContent = "Đang nhập...";
         try {
-          await apiJson("/api/tmdb/import", {
+          const movie = await apiJson("/api/tmdb/import", {
             method: "POST",
             body: JSON.stringify({ tmdb_id: tmdbId, kind }),
           });
           importBtn.outerHTML = '<span class="status-note">Đã nhập thành công</span>';
+          showToast(`Đã nhập "${movie.title}" vào kho.`);
         } catch (err) {
           importBtn.disabled = false;
           importBtn.textContent = "Thử lại";
-          console.error(err);
+          showToast(err.message || "Không thể nhập phim.", true);
         }
       });
     }
@@ -581,19 +819,22 @@
               <td><button type="button" class="btn btn--danger" data-delete-movie="${esc(movie.id)}" data-movie-title="${esc(movie.title)}">Xóa</button></td>`;
             tbody.prepend(tr);
           }
+          showToast(`Đã thêm "${movie.title}" vào kho.`);
         } catch (err) {
           if (msg) {
             msg.textContent = err.message;
             msg.classList.add("is-error");
           }
+          showToast(err.message, true);
         }
       });
     }
   }
 
+  enhanceSelects();
+  initGlobalShortcuts();
   initCatalogPage();
   initHeaderSearchRedirect();
   initPlayerPage();
   initStudioPage();
 })();
-
