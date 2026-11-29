@@ -11,7 +11,8 @@ use axum::{
     Router,
 };
 use cinema_shared::{
-    CatalogResponse, HealthResponse, Movie, MovieDetailResponse, StatsResponse, WatchHistoryEntry,
+    CatalogResponse, CustomSourceLink, HealthResponse, Movie, MovieDetailResponse, StatsResponse,
+    WatchHistoryEntry,
 };
 use serde::Deserialize;
 use tower_http::services::ServeDir;
@@ -168,8 +169,18 @@ async fn studio_page(State(state): State<Arc<FrontendState>>) -> impl IntoRespon
             total: 0,
         });
     let health = state.get_json::<HealthResponse>("/api/health").await.ok();
+    let sources = state
+        .get_json::<Vec<CustomSourceLink>>("/api/sources")
+        .await
+        .unwrap_or_default();
 
-    let html = views::render_studio_page(&stats, &catalog, health.as_ref(), state.backend_port);
+    let html = views::render_studio_page(
+        &stats,
+        &catalog,
+        &sources,
+        health.as_ref(),
+        state.backend_port,
+    );
     (StatusCode::OK, Html(html)).into_response()
 }
 

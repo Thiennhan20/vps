@@ -456,6 +456,41 @@
     const theaterDimBtn = document.getElementById("theater-dim-btn");
     const fullscreenBtn = document.getElementById("fullscreen-btn");
     const resumeBtn = document.getElementById("resume-btn");
+    const extLink = document.getElementById("external-stream-link");
+
+    let activeHls = null;
+    const setVideoStream = (streamUrl) => {
+      if (!streamUrl) return;
+      if (activeHls) {
+        activeHls.destroy();
+        activeHls = null;
+      }
+      if (extLink) {
+        extLink.href = streamUrl;
+      }
+      const isHls = /\.m3u8(\?|$)/i.test(streamUrl);
+      if (isHls && !video.canPlayType("application/vnd.apple.mpegurl")) {
+        const mountHls = () => {
+          if (window.Hls && window.Hls.isSupported()) {
+            activeHls = new window.Hls();
+            activeHls.loadSource(streamUrl);
+            activeHls.attachMedia(video);
+          } else {
+            video.src = streamUrl;
+          }
+        };
+        if (window.Hls) {
+          mountHls();
+        } else {
+          const s = document.createElement("script");
+          s.src = "https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js";
+          s.onload = mountHls;
+          document.head.appendChild(s);
+        }
+      } else {
+        video.src = streamUrl;
+      }
+    };
 
     const buildSubUrl = () => {
       const params = new URLSearchParams({ mode: subMode === "off" ? "both" : subMode });
@@ -512,6 +547,9 @@
     };
 
     syncSubtitleTrack();
+    if (/\.m3u8(\?|$)/i.test(video.getAttribute("src") || "")) {
+      setVideoStream(video.getAttribute("src"));
+    }
 
     if (resumeBtn && initialResume > 3) {
       resumeBtn.addEventListener("click", () => {
@@ -571,7 +609,7 @@
           b.classList.toggle("is-active", active);
           b.setAttribute("aria-pressed", active ? "true" : "false");
         });
-        video.src = nextStream;
+        setVideoStream(nextStream);
         video.currentTime = 0;
         syncSubtitleTrack();
         video.play().catch(() => {});
@@ -826,6 +864,126 @@
             msg.classList.add("is-error");
           }
           showToast(err.message, true);
+        }
+      });
+    }
+
+    // Batch JSON feed / pasted list importer
+    const importJsonForm = document.getElementById("import-json-form");
+    if (importJsonForm) {
+      importJsonForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const url = document.getElementById("feed-url")?.value.trim() || "";
+        const rawJson = document.getElementById("feed-raw")?.value.trim() || "";
+        const defaultKind = document.getElementById("feed-kind")?.value || "movie";
+        const msg = document.getElementById("import-json-msg");
+        try {
+          const res = await apiJson("/api/import/json", {
+            method: "POST",
+            body: JSON.stringify({ url, raw_json: rawJson, default_kind: defaultKind }),
+          });
+          const tbody = document.getElementById("studio-catalog-body");
+          if (tbody && Array.isArray(res.items)) {
+            res.items.forEach((movie) => {
+              const tr = document.createElement("tr");
+              tr.innerHTML = `<td><a href="/title/${esc(movie.id)}">${esc(movie.title)}</a></td>
+                <td>${movie.kind === "series" ? "Phim bộ" : "Phim lẻ"}</td>
+                <td>${esc(movie.year)}</td>
+                <td>${Number(movie.rating).toFixed(1)}</td>
+                <td><button type="button" class="btn btn--danger" data-delete-movie="${esc(movie.id)}" data-movie-title="${esc(movie.title)}">Xóa</button></td>`;
+              tbody.prepend(tr);
+            });
+          }
+          const summary = `Đã nhập ${res.imported_count} phim (bỏ qua ${res.skipped_count} trùng/thiếu).`;
+          if (msg) {
+            msg.textContent = summary;
+            msg.classList.remove("is-error");
+          }
+          showToast(summary);
+          importJsonForm.reset();
+        } catch (err) {
+          if (msg) {
+            msg.textContent = err.message;
+            msg.classList.add("is-error");
+          }
+          showToast(err.message, true);
+        }
+      });
+    }
+
+    // Local source bookmark manager
+    const sourceForm = document.getElementById("source-link-form");
+    const sourceList = document.getElementById("source-link-list");
+    if (sourceForm && sourceList) {
+      sourceForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const label = document.getElementById("src-label")?.value.trim() || "";
+        const note = document.getElementById("src-note")?.value.trim() || "";
+        const url = document.getElementById("src-url")?.value.trim() || "";
+        const msg = document.getElementById("source-link-msg");
+
+        try {
+          const saved = await apiJson("/api/sources", {
+            method: "POST",
+            body: JSON.stringify({ label, url, note }),
+          });
+          const empty = sourceList.querySelector(".empty-state");
+          if (empty) empty.remove();
+
+          const noteText = saved.note || "Liên kết lưu cục bộ";
+          const card = document.createElement("div");
+          card.className = "review-card";
+          card.dataset.sourceCard = saved.id;
+          card.innerHTML = `<div class="review-head">
+              <span class="review-author">${esc(saved.label)}</span>
+              <span class="review-score">${esc(saved.created_at)}</span>
+            </div>
+            <p class="review-body" style="margin-bottom: 10px; word-break: break-all;">${esc(noteText)} / <a href="${esc(saved.url)}" target="_blank" rel="noopener noreferrer">${esc(saved.url)}</a></p>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <a class="btn btn--subtle" href="${esc(saved.url)}" target="_blank" rel="noopener noreferrer">Mở liên kết</a>
+              <button type="button" class="btn btn--subtle" data-fill-feed="${esc(saved.url)}">Nạp vào ô JSON</button>
+              <button type="button" class="btn btn--danger" data-delete-source="${esc(saved.id)}">Xóa</button>
+            </div>`;
+          sourceList.prepend(card);
+          sourceForm.reset();
+          if (msg) {
+            msg.textContent = `Đã lưu liên kết "${saved.label}".`;
+            msg.classList.remove("is-error");
+          }
+          showToast(`Đã lưu "${saved.label}" vào máy.`);
+        } catch (err) {
+          if (msg) {
+            msg.textContent = err.message;
+            msg.classList.add("is-error");
+          }
+          showToast(err.message, true);
+        }
+      });
+
+      sourceList.addEventListener("click", async (e) => {
+        const fillBtn = e.target.closest("[data-fill-feed]");
+        if (fillBtn) {
+          const feedInput = document.getElementById("feed-url");
+          if (feedInput) {
+            feedInput.value = fillBtn.dataset.fillFeed || "";
+            feedInput.focus();
+            showToast("Đã điền URL vào ô nhập JSON.");
+          }
+          return;
+        }
+        const delBtn = e.target.closest("[data-delete-source]");
+        if (delBtn) {
+          const id = delBtn.dataset.deleteSource;
+          delBtn.disabled = true;
+          try {
+            await apiJson(`/api/sources/${encodeURIComponent(id)}`, { method: "DELETE" });
+            const card = delBtn.closest("[data-source-card]");
+            if (card) card.remove();
+            showToast("Đã gỡ liên kết khỏi danh bạ.");
+          } catch (err) {
+            delBtn.disabled = false;
+            showToast(err.message || "Không thể xóa liên kết.", true);
+          }
         }
       });
     }

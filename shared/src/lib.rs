@@ -180,3 +180,37 @@ pub struct TmdbSearchResponse {
     pub items: Vec<TmdbSearchItem>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomSourceLink {
+    pub id: String,
+    pub label: String,
+    pub url: String,
+    #[serde(default)]
+    pub note: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateSourceLinkPayload {
+    pub label: String,
+    pub url: String,
+    #[serde(default)]
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomFeedRequest {
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub raw_json: String,
+    pub default_kind: Option<MediaKind>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchImportResponse {
+    pub imported_count: usize,
+    pub skipped_count: usize,
+    pub items: Vec<Movie>,
+}
+

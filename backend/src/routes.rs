@@ -8,7 +8,8 @@ use axum::{
     Json, Router,
 };
 use cinema_shared::{
-    CreateMoviePayload, CreateReviewPayload, HealthResponse, MediaKind, SaveHistoryPayload,
+    CreateMoviePayload, CreateReviewPayload, CreateSourceLinkPayload, CustomFeedRequest,
+    HealthResponse, MediaKind, SaveHistoryPayload,
 };
 use serde::{Deserialize, Serialize};
 use tower_http::cors::CorsLayer;
@@ -69,6 +70,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/subtitles/{id}", get(get_subtitles))
         .route("/api/tmdb/search", get(tmdb_search))
         .route("/api/tmdb/import", post(tmdb_import))
+        .route("/api/sources", get(list_sources).post(add_source))
+        .route("/api/sources/{id}", delete(delete_source))
+        .route("/api/import/json", post(import_json_feed))
         .layer(cors)
         .with_state(state)
 }
@@ -288,6 +292,47 @@ async fn tmdb_import(
 ) -> impl IntoResponse {
     match tmdb::import_movie(&state, payload.tmdb_id, payload.kind).await {
         Ok(movie) => (StatusCode::CREATED, Json(movie)).into_response(),
+        Err(msg) => (StatusCode::BAD_REQUEST, Json(ApiError { error: msg })).into_response(),
+    }
+}
+
+async fn list_sources(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    Json(state.list_sources().await)
+}
+
+async fn add_source(
+    State(state): State<Arc<AppState>>,
+    Json(payload): Json<CreateSourceLinkPayload>,
+) -> impl IntoResponse {
+    match state.add_source(payload).await {
+        Ok(item) => (StatusCode::CREATED, Json(item)).into_response(),
+        Err(msg) => (StatusCode::BAD_REQUEST, Json(ApiError { error: msg })).into_response(),
+    }
+}
+
+async fn delete_source(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    if state.delete_source(&id).await {
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        (
+            StatusCode::NOT_FOUND,
+            Json(ApiError {
+                error: "Không tìm thấy liên kết cần gỡ.".to_string(),
+            }),
+        )
+            .into_response()
+    }
+}
+
+async fn import_json_feed(
+    State(state): State<Arc<AppState>>,
+    Json(payload): Json<CustomFeedRequest>,
+) -> impl IntoResponse {
+    match state.import_json_feed(payload).await {
+        Ok(res) => (StatusCode::CREATED, Json(res)).into_response(),
         Err(msg) => (StatusCode::BAD_REQUEST, Json(ApiError { error: msg })).into_response(),
     }
 }

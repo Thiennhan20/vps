@@ -10,8 +10,9 @@ mod tests {
         http::{Request, StatusCode},
     };
     use cinema_shared::{
-        CatalogResponse, CreateMoviePayload, CreateReviewPayload, HealthResponse, MediaKind, Movie,
-        MovieDetailResponse, SaveHistoryPayload, TmdbSearchResponse, WatchHistoryEntry,
+        BatchImportResponse, CatalogResponse, CreateMoviePayload, CreateReviewPayload,
+        CreateSourceLinkPayload, CustomFeedRequest, CustomSourceLink, HealthResponse, MediaKind,
+        Movie, MovieDetailResponse, SaveHistoryPayload, TmdbSearchResponse, WatchHistoryEntry,
     };
     use http_body_util::BodyExt;
     use serde_json::Value;
@@ -217,6 +218,70 @@ mod tests {
             .unwrap();
         let tmdb: TmdbSearchResponse = json_body(tmdb_resp).await;
         assert!(!tmdb.items.is_empty());
+    }
+
+    #[tokio::test]
+    async fn custom_sources_and_json_batch_importer_work() {
+        let state = AppState::new_in_memory(3031);
+        let app = build_router(state);
+
+        // Save custom source bookmark
+        let src_payload = CreateSourceLinkPayload {
+            label: "Kho JSON Tuần Lễ Phim".to_string(),
+            url: "https://example.com/catalog.json".to_string(),
+            note: "Kho tự nhập thử nghiệm".to_string(),
+        };
+        let add_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/sources")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&src_payload).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(add_resp.status(), StatusCode::CREATED);
+        let saved: CustomSourceLink = json_body(add_resp).await;
+
+        // Batch JSON import (pasted raw JSON)
+        let feed = CustomFeedRequest {
+            url: String::new(),
+            raw_json: r#"{"items":[{"name":"Phim Thử Nghiệm 1","origin_name":"Demo One","year":"2026","description":"Mô tả mẫu","link_m3u8":"https://example.com/stream.m3u8"}]}"#.to_string(),
+            default_kind: Some(MediaKind::Movie),
+        };
+        let imp_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/import/json")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&feed).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(imp_resp.status(), StatusCode::CREATED);
+        let imp: BatchImportResponse = json_body(imp_resp).await;
+        assert_eq!(imp.imported_count, 1);
+        assert_eq!(imp.items[0].title, "Phim Thử Nghiệm 1");
+        assert_eq!(imp.items[0].stream_url, "https://example.com/stream.m3u8");
+
+        // Delete custom source bookmark
+        let del_src = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/api/sources/{}", saved.id))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(del_src.status(), StatusCode::NO_CONTENT);
     }
 }
 

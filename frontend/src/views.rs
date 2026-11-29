@@ -1,6 +1,6 @@
 use cinema_shared::{
-    CatalogResponse, HealthResponse, MediaKind, Movie, MovieDetailResponse, StatsResponse,
-    WatchHistoryEntry,
+    CatalogResponse, CustomSourceLink, HealthResponse, MediaKind, Movie, MovieDetailResponse,
+    StatsResponse, WatchHistoryEntry,
 };
 use html_escape::encode_text as esc;
 
@@ -487,6 +487,17 @@ pub fn render_detail(
 
     let ep_attr = active_ep.map(|n| n.to_string()).unwrap_or_default();
 
+    let open_external_btn = if active_stream.starts_with("http://")
+        || active_stream.starts_with("https://")
+    {
+        format!(
+            r#"<a class="btn btn--subtle" id="external-stream-link" href="{}" target="_blank" rel="noopener noreferrer">Mở link gốc</a>"#,
+            esc(active_stream)
+        )
+    } else {
+        String::new()
+    };
+
     let episodes_panel = if m.episodes.is_empty() {
         String::new()
     } else {
@@ -598,6 +609,7 @@ pub fn render_detail(
           <option value="1.5">1.5x</option>
         </select>
         <button type="button" class="btn btn--subtle" id="theater-dim-btn" aria-pressed="false">Đèn rạp</button>
+        {open_external_btn}
         <button type="button" class="btn btn--subtle" id="fullscreen-btn">Toàn màn hình</button>
       </div>
       <span class="status-note" id="player-status">Phím tắt: Space phát/dừng, C đổi phụ đề, F toàn màn hình</span>
@@ -791,6 +803,7 @@ pub fn render_watchlist_page(
 pub fn render_studio_page(
     stats: &StatsResponse,
     catalog: &CatalogResponse,
+    sources: &[CustomSourceLink],
     health: Option<&HealthResponse>,
     backend_port: u16,
 ) -> String {
@@ -821,6 +834,40 @@ pub fn render_studio_page(
             )
         })
         .collect();
+
+    let source_rows: String = if sources.is_empty() {
+        r#"<div class="empty-state">Chưa có liên kết tự lưu nào.</div>"#.to_string()
+    } else {
+        sources
+            .iter()
+            .map(|s| {
+                let note_part = if s.note.trim().is_empty() {
+                    "Liên kết lưu cục bộ".to_string()
+                } else {
+                    s.note.clone()
+                };
+                format!(
+                    r#"<div class="review-card" data-source-card="{id}">
+  <div class="review-head">
+    <span class="review-author">{label}</span>
+    <span class="review-score">{created}</span>
+  </div>
+  <p class="review-body" style="margin-bottom: 10px; word-break: break-all;">{note} / <a href="{url}" target="_blank" rel="noopener noreferrer">{url}</a></p>
+  <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+    <a class="btn btn--subtle" href="{url}" target="_blank" rel="noopener noreferrer">Mở liên kết</a>
+    <button type="button" class="btn btn--subtle" data-fill-feed="{url}">Nạp vào ô JSON</button>
+    <button type="button" class="btn btn--danger" data-delete-source="{id}">Xóa</button>
+  </div>
+</div>"#,
+                    id = esc(&s.id),
+                    label = esc(&s.label),
+                    created = esc(&s.created_at),
+                    note = esc(&note_part),
+                    url = esc(&s.url),
+                )
+            })
+            .collect()
+    };
 
     let body = format!(
         r#"<section class="band">
@@ -962,6 +1009,70 @@ pub fn render_studio_page(
       </table>
     </div>
   </div>
+</section>
+
+<section class="band">
+  <div class="shell">
+    <div class="band-head">
+      <div>
+        <h2 class="section-title">Nguồn JSON và Liên kết tự lưu</h2>
+        <p class="section-sub">Dữ liệu bạn tự thêm tại đây chỉ lưu cục bộ trong data/cinema_db.json, không đưa lên Git.</p>
+      </div>
+    </div>
+
+    <div class="studio-grid">
+      <div class="panel-block">
+        <h2 class="panel-heading">Nhập hàng loạt từ JSON API hoặc văn bản</h2>
+        <form id="import-json-form" class="form-stack">
+          <div class="field">
+            <label for="feed-url">URL JSON API (tùy chọn)</label>
+            <input id="feed-url" class="input-control" placeholder="https://example.com/api/movies.json" />
+          </div>
+          <div class="field">
+            <label for="feed-raw">Hoặc dán trực tiếp mảng JSON danh sách phim</label>
+            <textarea id="feed-raw" class="textarea-control" placeholder="Dán chuỗi JSON chứa items, data, list hoặc mảng phim trực tiếp..."></textarea>
+          </div>
+          <div class="field">
+            <label for="feed-kind">Định dạng mặc định</label>
+            <select id="feed-kind" class="input-control">
+              <option value="movie">Phim lẻ</option>
+              <option value="series">Phim bộ</option>
+            </select>
+          </div>
+          <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap;">
+            <button type="submit" class="btn btn--ghost">Quét và nhập vào kho</button>
+            <span class="form-msg" id="import-json-msg"></span>
+          </div>
+        </form>
+      </div>
+
+      <div class="panel-block">
+        <h2 class="panel-heading">Danh bạ liên kết tự lưu (chỉ chạy local)</h2>
+        <form id="source-link-form" class="form-stack" style="margin-bottom: 18px;">
+          <div class="field-grid">
+            <div class="field">
+              <label for="src-label">Tên nguồn</label>
+              <input id="src-label" class="input-control" required placeholder="Ví dụ: Kho phim riêng" />
+            </div>
+            <div class="field">
+              <label for="src-note">Ghi chú ngắn</label>
+              <input id="src-note" class="input-control" placeholder="JSON / Web / Stream" />
+            </div>
+          </div>
+          <div class="field">
+            <label for="src-url">Đường dẫn (https://...)</label>
+            <input id="src-url" class="input-control" required placeholder="https://..." />
+          </div>
+          <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap;">
+            <button type="submit" class="btn btn--ghost">Lưu liên kết</button>
+            <span class="form-msg" id="source-link-msg"></span>
+          </div>
+        </form>
+
+        <div class="episode-list" id="source-link-list">{source_rows}</div>
+      </div>
+    </div>
+  </div>
 </section>"#,
         tmdb_hint = esc(tmdb_hint),
         total_titles = stats.total_titles,
@@ -969,6 +1080,7 @@ pub fn render_studio_page(
         series_count = stats.series_count,
         total_episodes = stats.total_episodes,
         total_reviews = stats.total_reviews,
+        source_rows = source_rows,
     );
 
     page_layout(

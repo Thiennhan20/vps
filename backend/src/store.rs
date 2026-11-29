@@ -8,7 +8,8 @@ use std::{
 
 use chrono::Utc;
 use cinema_shared::{
-    CatalogResponse, CreateMoviePayload, CreateReviewPayload, GenreCount, MediaKind, Movie,
+    BatchImportResponse, CatalogResponse, CreateMoviePayload, CreateReviewPayload,
+    CreateSourceLinkPayload, CustomFeedRequest, CustomSourceLink, GenreCount, MediaKind, Movie,
     MovieDetailResponse, Review, SaveHistoryPayload, StatsResponse, WatchHistoryEntry,
 };
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,8 @@ pub struct CinemaDb {
     pub movies: Vec<Movie>,
     pub watchlist: Vec<String>,
     pub history: Vec<WatchHistoryEntry>,
+    #[serde(default)]
+    pub custom_sources: Vec<CustomSourceLink>,
 }
 
 /// Thread-safe application state backed by atomic JSON persistence on disk.
@@ -447,6 +450,125 @@ impl AppState {
     pub async fn total_titles(&self) -> usize {
         self.db.read().await.movies.len()
     }
+
+    pub async fn list_sources(&self) -> Vec<CustomSourceLink> {
+        self.db.read().await.custom_sources.clone()
+    }
+
+    pub async fn add_source(
+        &self,
+        payload: CreateSourceLinkPayload,
+    ) -> Result<CustomSourceLink, String> {
+        let label = payload.label.trim().to_string();
+        let url = payload.url.trim().to_string();
+        if label.is_empty() {
+            return Err("Tên hiển thị không được để trống.".to_string());
+        }
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            return Err("Liên kết nguồn phải bắt đầu bằng http:// hoặc https://".to_string());
+        }
+
+        let item = CustomSourceLink {
+            id: Uuid::new_v4().to_string(),
+            label,
+            url,
+            note: payload.note.trim().to_string(),
+            created_at: Utc::now().format("%Y-%m-%d %H:%M").to_string(),
+        };
+
+        let snapshot = {
+            let mut db = self.db.write().await;
+            db.custom_sources.insert(0, item.clone());
+            db.clone()
+        };
+        self.persist_snapshot(&snapshot).await;
+        Ok(item)
+    }
+
+    pub async fn delete_source(&self, id: &str) -> bool {
+        let (removed, snapshot) = {
+            let mut db = self.db.write().await;
+            let before = db.custom_sources.len();
+            db.custom_sources.retain(|s| s.id != id);
+            (db.custom_sources.len() != before, db.clone())
+        };
+        if removed {
+            self.persist_snapshot(&snapshot).await;
+        }
+        removed
+    }
+
+    /// Parses either pasted JSON text or fetches a remote JSON feed URL and batch-imports items cleanly.
+    pub async fn import_json_feed(
+        &self,
+        payload: CustomFeedRequest,
+    ) -> Result<BatchImportResponse, String> {
+        let raw_text = if !payload.raw_json.trim().is_empty() {
+            payload.raw_json
+        } else {
+            let url = payload.url.trim();
+            if !(url.starts_with("http://") || url.starts_with("https://")) {
+                return Err(
+                    "Hãy dán chuỗi JSON hoặc nhập URL JSON bắt đầu bằng http:// hoặc https://"
+                        .to_string(),
+                );
+            }
+            let resp = self
+                .http
+                .get(url)
+                .send()
+                .await
+                .map_err(|e| format!("Không gọi được tới URL nguồn: {e}"))?;
+            if !resp.status().is_success() {
+                return Err(format!("URL nguồn trả về lỗi HTTP {}", resp.status()));
+            }
+            resp.text()
+                .await
+                .map_err(|e| format!("Lỗi đọc nội dung từ URL nguồn: {e}"))?
+        };
+
+        let parsed: serde_json::Value = serde_json::from_str(&raw_text)
+            .map_err(|e| format!("Dữ liệu không phải JSON hợp lệ: {e}"))?;
+
+        let array_items = extract_json_items(&parsed).ok_or_else(|| {
+            "Không tìm thấy mảng phim trong JSON (hỗ trợ mảng gốc hoặc khóa items/data/list/results).".to_string()
+        })?;
+
+        let default_kind = payload.default_kind.unwrap_or(MediaKind::Movie);
+        let mut imported = Vec::new();
+        let mut skipped_count = 0usize;
+
+        let snapshot = {
+            let mut db = self.db.write().await;
+            for entry in array_items.iter().take(60) {
+                let Some(movie) = json_value_to_movie(entry, &default_kind) else {
+                    skipped_count += 1;
+                    continue;
+                };
+                if db
+                    .movies
+                    .iter()
+                    .any(|m| m.title.eq_ignore_ascii_case(&movie.title) && m.year == movie.year)
+                {
+                    skipped_count += 1;
+                    continue;
+                }
+                db.movies.insert(0, movie.clone());
+                imported.push(movie);
+            }
+            db.clone()
+        };
+
+        if !imported.is_empty() {
+            self.persist_snapshot(&snapshot).await;
+        }
+
+        Ok(BatchImportResponse {
+            imported_count: imported.len(),
+            skipped_count,
+            items: imported,
+        })
+    }
 }
 
 fn seed_db() -> CinemaDb {
@@ -460,6 +582,7 @@ fn seed_db() -> CinemaDb {
         movies,
         watchlist: default_watchlist,
         history: Vec::new(),
+        custom_sources: Vec::new(),
     }
 }
 
@@ -509,5 +632,170 @@ pub fn slugify(input: &str) -> String {
     } else {
         trimmed.chars().take(28).collect()
     }
+}
+
+fn extract_json_items(val: &serde_json::Value) -> Option<&Vec<serde_json::Value>> {
+    if let Some(arr) = val.as_array() {
+        return Some(arr);
+    }
+    let obj = val.as_object()?;
+    for key in ["items", "list", "results", "movies", "vod", "data"] {
+        if let Some(child) = obj.get(key) {
+            if let Some(arr) = child.as_array() {
+                return Some(arr);
+            }
+            if let Some(nested) = child.as_object() {
+                for subkey in ["items", "list", "results", "movies"] {
+                    if let Some(arr) = nested.get(subkey).and_then(|v| v.as_array()) {
+                        return Some(arr);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn pick_str(obj: &serde_json::Map<String, serde_json::Value>, keys: &[&str]) -> Option<String> {
+    for k in keys {
+        if let Some(s) = obj.get(*k).and_then(|v| v.as_str()) {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn normalize_http_url(raw: Option<String>, fallback: &str) -> String {
+    match raw {
+        Some(s) if s.starts_with("http://") || s.starts_with("https://") || s.starts_with('/') => {
+            s
+        }
+        _ => fallback.to_string(),
+    }
+}
+
+fn clean_stream_url(raw: Option<String>) -> String {
+    let Some(s) = raw else {
+        return DEFAULT_STREAM_URL.to_string();
+    };
+    let candidate = s
+        .split('#')
+        .next()
+        .unwrap_or(&s)
+        .rsplit('$')
+        .next()
+        .unwrap_or(&s)
+        .trim()
+        .to_string();
+    normalize_http_url(Some(candidate), DEFAULT_STREAM_URL)
+}
+
+fn json_value_to_movie(val: &serde_json::Value, default_kind: &MediaKind) -> Option<Movie> {
+    let obj = val.as_object()?;
+    let title = pick_str(obj, &["title", "name", "vod_name"])?;
+    let original_title = pick_str(obj, &["original_title", "origin_name", "vod_en"])
+        .unwrap_or_else(|| title.clone());
+    let overview = pick_str(
+        obj,
+        &["overview", "description", "content", "vod_content", "vod_blurb"],
+    )
+    .unwrap_or_else(|| "Phim nhập từ nguồn JSON tùy chỉnh.".to_string());
+    let tagline = pick_str(obj, &["tagline", "sub_title"])
+        .unwrap_or_else(|| overview.chars().take(120).collect());
+
+    let year = obj
+        .get("year")
+        .and_then(|v| {
+            v.as_u64()
+                .map(|n| n as u16)
+                .or_else(|| v.as_str().and_then(|s| s.get(0..4)?.parse::<u16>().ok()))
+        })
+        .unwrap_or(2026)
+        .clamp(1900, 2100);
+
+    let kind = match pick_str(obj, &["kind", "type"])
+        .unwrap_or_default()
+        .to_lowercase()
+        .as_str()
+    {
+        "series" | "tv" | "bo" => MediaKind::Series,
+        "movie" | "single" | "le" => MediaKind::Movie,
+        _ => default_kind.clone(),
+    };
+
+    let genres: Vec<String> = if let Some(arr) = obj.get("genres").and_then(|v| v.as_array()) {
+        arr.iter()
+            .filter_map(|v| {
+                v.as_str()
+                    .map(|s| s.to_string())
+                    .or_else(|| v.get("name").and_then(|n| n.as_str()).map(|s| s.to_string()))
+            })
+            .collect()
+    } else if let Some(cat) = pick_str(obj, &["category", "type_name", "genre"]) {
+        cat.split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    } else {
+        vec!["Tổng hợp".to_string()]
+    };
+
+    let poster_url = normalize_http_url(
+        pick_str(obj, &["poster_url", "poster", "thumb_url", "pic", "vod_pic"]),
+        DEFAULT_POSTER_PATH,
+    );
+    let backdrop_url = normalize_http_url(
+        pick_str(obj, &["backdrop_url", "backdrop", "thumb_url", "poster_url"]),
+        DEFAULT_BACKDROP_PATH,
+    );
+    let stream_url = clean_stream_url(pick_str(
+        obj,
+        &["stream_url", "link_m3u8", "m3u8", "mp4", "video_url", "url", "vod_play_url"],
+    ));
+
+    let short_id = Uuid::new_v4().to_string();
+    let id = format!("{}-{}", slugify(&title), &short_id[..6]);
+
+    let episodes = if kind == MediaKind::Series {
+        vec![cinema_shared::Episode {
+            number: 1,
+            title: format!("Tập 1: {}", title),
+            duration_min: 45,
+            stream_url: stream_url.clone(),
+            synopsis: overview.clone(),
+        }]
+    } else {
+        Vec::new()
+    };
+
+    Some(Movie {
+        id,
+        title,
+        original_title,
+        year,
+        kind,
+        genres: if genres.is_empty() {
+            vec!["Tổng hợp".to_string()]
+        } else {
+            genres
+        },
+        runtime_min: 95,
+        rating: 8.0,
+        director: pick_str(obj, &["director", "vod_director"])
+            .unwrap_or_else(|| "Nguồn tự nhập".to_string()),
+        country: pick_str(obj, &["country", "vod_area"]).unwrap_or_else(|| "Quốc tế".to_string()),
+        tagline,
+        overview,
+        poster_url,
+        backdrop_url,
+        stream_url,
+        featured: false,
+        episodes,
+        reviews: Vec::new(),
+        custom_added: true,
+    })
 }
 
