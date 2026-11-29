@@ -71,11 +71,21 @@ ensure_rust
 echo "[nocturne] Compiling workspace..."
 cargo build --workspace
 
+echo "[nocturne] Stopping any previous instances on ports ${BACKEND_PORT}/${FRONTEND_PORT}..."
+pkill -x cinema_backend >/dev/null 2>&1 || true
+pkill -x cinema_frontend >/dev/null 2>&1 || true
+pkill -f "cloudflared.*tunnel" >/dev/null 2>&1 || true
+sleep 0.4
+
 echo "[nocturne] Starting Backend API on 0.0.0.0:${BACKEND_PORT}..."
 ./target/debug/cinema_backend &
 BACKEND_PID=$!
 
 for _ in $(seq 1 40); do
+  if ! kill -0 "$BACKEND_PID" 2>/dev/null; then
+    echo "[nocturne] Error: Backend process exited prematurely." >&2
+    exit 1
+  fi
   if curl -fsS "http://127.0.0.1:${BACKEND_PORT}/api/health" >/dev/null 2>&1; then
     break
   fi
@@ -87,6 +97,10 @@ echo "[nocturne] Starting Frontend SSR + /api proxy on 0.0.0.0:${FRONTEND_PORT}.
 FRONTEND_PID=$!
 
 for _ in $(seq 1 40); do
+  if ! kill -0 "$FRONTEND_PID" 2>/dev/null; then
+    echo "[nocturne] Error: Frontend process exited prematurely." >&2
+    exit 1
+  fi
   if curl -fsS "http://127.0.0.1:${FRONTEND_PORT}/" >/dev/null 2>&1; then
     break
   fi
